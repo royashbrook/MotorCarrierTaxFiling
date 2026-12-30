@@ -640,10 +640,14 @@ function Invoke-MctfSubmission {
     $uri = $env:MCTF_SUBMIT_URI
     $window = @($submit.window | ForEach-Object { [int]$_ })
 
-    Write-MctfLine "Submitting $($cfg.mctf.file)"
+    $state = 'skipped'
     if ($processType -eq 'T' -or (Test-MctfFilingWindow -Date $RunAt -Window $window)) {
         if ([string]::IsNullOrWhiteSpace($uri) -or [string]::IsNullOrWhiteSpace($env:MCTF_SUBMIT_USER) -or [string]::IsNullOrWhiteSpace($env:MCTF_SUBMIT_PASSWORD)) {
             throw 'MCTF_SUBMIT_URI, MCTF_SUBMIT_USER and MCTF_SUBMIT_PASSWORD are required to submit.'
+        }
+        if (-not $WhatIfPreference) {
+            Write-MctfLine "Submitting $($cfg.mctf.file)"
+            $state = 'unconfirmed'
         }
         try {
             # the scheduled run is the confirmation: a runner is non-interactive, and a high-impact
@@ -665,9 +669,9 @@ function Invoke-MctfSubmission {
     } else {
         Send-MctfAcknowledgementMail -Settings $cfg -ArtifactPath $artifact -Body ([string]$response)
     }
-    $state = if ($ack.IsAcknowledged) { 'confirmed' } else { 'submitted' }
+    if ($ack.IsAcknowledged) { $state = 'confirmed' }
     $id = if ($ack.AcknowledgementId) { $ack.AcknowledgementId } else { 'none' }
-    Write-MctfLine ("mctf: delivery=alabama state={0} acknowledgement={1} mailed={2}" -f $state, $id, (-not $NoSend))
+    Write-MctfLine ("mctf: delivery=alabama state={0} acknowledgement={1} mailed={2}" -f $state, $id, (-not ($NoSend -or $WhatIfPreference)))
 }
 
 Export-ModuleMember -Function Invoke-MctfFeed, Get-MctfPeriod, ConvertTo-MctfProductCode, Get-MctfTmwVariable, Get-MctfTmwRow, Get-MctfState, Invoke-MctfStateShape, Send-MctfPackageMail, Test-MctfRecord, Split-MctfRecord, Export-MctfExceptionReport, Compress-MctfPackage,

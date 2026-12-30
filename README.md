@@ -10,7 +10,7 @@ A feed is a directory with `settings.json` and this job:
 
 ```powershell
 param([string]$Period, [switch]$NoSend, [ValidateSet('Mock', 'ExportOnly', 'Live')][string]$Mode = 'Mock')
-Import-Module MotorCarrierTaxFiling -RequiredVersion 0.13.0
+Import-Module MotorCarrierTaxFiling -RequiredVersion 0.13.1
 Invoke-MctfFeed "$PSScriptRoot/settings.json" -Period $Period -Mode $Mode -NoSend:$NoSend
 ```
 
@@ -103,7 +103,7 @@ What differs by state lives with the state. A state file can set `period_basis` 
 
 Alabama is the one state whose return is submitted by the feed rather than filed by a person. Add `"submit": { "window": [14, 20] }` under `mctf`. On a run inside the window the return is posted to the state's REST endpoint with basic auth, the acknowledgement is parsed, and the zip goes out with the acknowledgement in the mail body. Outside the window the mail says no filing was done. A test submission (`MCTF_PROCESS_TYPE=T`) ignores the window and stamps the return as a test.
 
-Environment: `MCTF_SUBMIT_URI`, `MCTF_SUBMIT_USER`, `MCTF_SUBMIT_PASSWORD`, `MCTF_PROCESS_TYPE` (`P` by default), and `CLIENT_SECRET` for the mail. A failed submission is mailed as text, as it always has been, and the log records the delivery as submitted rather than confirmed.
+Environment: `MCTF_SUBMIT_URI`, `MCTF_SUBMIT_USER`, `MCTF_SUBMIT_PASSWORD`, `MCTF_PROCESS_TYPE` (`P` by default), and `CLIENT_SECRET` for the mail. A failed submission is mailed as text, as it always has been, and the log records the delivery as unconfirmed. Only a clean acknowledgement is logged as confirmed. A run that never tries, outside the window or with `-WhatIf`, is logged as skipped.
 
 ## What it does not do
 
