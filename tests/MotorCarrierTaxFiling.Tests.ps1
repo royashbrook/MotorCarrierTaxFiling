@@ -404,14 +404,62 @@ Describe 'Alabama submission stages' {
                 Should -Throw '*MCTF_SUBMIT_URI*'
         } finally { $env:MCTF_SUBMIT_URI, $env:MCTF_SUBMIT_USER, $env:MCTF_SUBMIT_PASSWORD = $saved }
     }
-    It 'says no filing was done outside the window, without touching the state' {
-        $dir = New-Case 'al-outside-window'
-        $cfg = Resolve-MctfSettings -SettingsPath (Join-Path $script:fixtures 'settings.al.json') -RunAt ([datetime]'2026-09-08')
-        Set-Content -LiteralPath (Join-Path $dir $cfg.mctf.file) -Value '<Transmission />'
-        Set-Content -LiteralPath (Join-Path $dir 'none.zip') -Value ''
-        $lines = Invoke-MctfSubmission -Settings $cfg -ArtifactPath (Join-Path $dir 'none.zip') -RunAt ([datetime]'2026-09-08') -NoSend
-        ($lines -join "`n") | Should -Match 'No filing was done'
-        ($lines -join "`n") | Should -Match 'delivery=alabama state=submitted acknowledgement=none mailed=False'
+    Context 'submission log' {
+        BeforeAll {
+            $saved = @($env:MCTF_SUBMIT_URI, $env:MCTF_SUBMIT_USER, $env:MCTF_SUBMIT_PASSWORD)
+            $env:MCTF_SUBMIT_URI = 'https://example.invalid/submit'
+            $env:MCTF_SUBMIT_USER = 'u'
+            $env:MCTF_SUBMIT_PASSWORD = 'p'
+            $cfg = Resolve-MctfSettings -SettingsPath (Join-Path $script:fixtures 'settings.al.json') -RunAt ([datetime]'2026-09-15')
+            $cfg.mctf.state_options.ProcessType = 'P'
+            $dir = New-Case 'al-log'
+            Set-Content -LiteralPath (Join-Path $dir $cfg.mctf.file) -Value '<Transmission />'
+            $submit = @{ Settings = $cfg; ArtifactPath = (Join-Path $dir 'none.zip') }
+        }
+        AfterAll { $env:MCTF_SUBMIT_URI, $env:MCTF_SUBMIT_USER, $env:MCTF_SUBMIT_PASSWORD = $saved }
+        BeforeEach { Mock Invoke-RestMethod -ModuleName MotorCarrierTaxFiling { throw 'mock request failure' } }
+        It 'says no filing was done outside the window, without touching the state' {
+            $log = (Invoke-MctfSubmission @submit -RunAt '2026-09-08' -NoSend) -join "`n"
+            $log | Should -Match 'No filing was done'
+            $log | Should -Not -Match 'Submitting'
+            $log | Should -Match 'delivery=alabama state=skipped acknowledgement=none mailed=False'
+            Should -Invoke Invoke-RestMethod -ModuleName MotorCarrierTaxFiling -Exactly -Times 0
+        }
+        It 'submits a T return outside the window with NoSend but skips the mail' {
+            $testCfg = Resolve-MctfSettings -SettingsPath (Join-Path $script:fixtures 'settings.al.json') -RunAt '2026-09-08'
+            $testCfg.mctf.state_options.ProcessType = 'T'
+            Mock Send-MctfAcknowledgementMail -ModuleName MotorCarrierTaxFiling {}
+            $log = (Invoke-MctfSubmission -Settings $testCfg -ArtifactPath $submit.ArtifactPath -RunAt '2026-09-08' -NoSend) -join "`n"
+            $log | Should -Match 'Submitting'
+            $log | Should -Match 'delivery=alabama state=unconfirmed acknowledgement=none mailed=False'
+            Should -Invoke Invoke-RestMethod -ModuleName MotorCarrierTaxFiling -Exactly -Times 1
+            Should -Invoke Send-MctfAcknowledgementMail -ModuleName MotorCarrierTaxFiling -Exactly -Times 0
+        }
+        It 'does not claim a submission or mail on WhatIf' {
+            $log = (Invoke-MctfSubmission @submit -RunAt '2026-09-15' -WhatIf) -join "`n"
+            $log | Should -Not -Match 'Submitting'
+            $log | Should -Match 'delivery=alabama state=skipped acknowledgement=none mailed=False'
+            Should -Invoke Invoke-RestMethod -ModuleName MotorCarrierTaxFiling -Exactly -Times 0
+        }
+        It 'logs an unconfirmed attempt on a request error' {
+            $log = (Invoke-MctfSubmission @submit -RunAt '2026-09-15' -NoSend) -join "`n"
+            $log | Should -Match 'Submitting'
+            $log | Should -Match 'Error: Failed to submit TaxFile. Details: mock request failure'
+            $log | Should -Match 'delivery=alabama state=unconfirmed acknowledgement=none mailed=False'
+            Should -Invoke Invoke-RestMethod -ModuleName MotorCarrierTaxFiling -Exactly -Times 1
+        }
+        It 'reports <state> for an acknowledgement with <errors> errors' -ForEach @(
+            @{ errors = 0; state = 'confirmed' }
+            @{ errors = 1; state = 'unconfirmed' }
+        ) {
+            $xml = Get-Content (Join-Path $script:fixtures 'ack.xml') -Raw
+            if ($errors) { $xml = $xml -replace '<Errors />', '<Errors><Error /></Errors>' }
+            Mock Invoke-RestMethod -ModuleName MotorCarrierTaxFiling { $xml }
+            $log = (Invoke-MctfSubmission @submit -RunAt '2026-09-15' -NoSend) -join "`n"
+            $log | Should -Match 'Submitting'
+            $log | Should -Match "delivery=alabama state=$state acknowledgement=123456789 mailed=False"
+            Should -Invoke Invoke-RestMethod -ModuleName MotorCarrierTaxFiling -Exactly -Times 1
+        }
     }
     It 'reaches the state on an unattended run instead of stopping to ask for confirmation' {
         # a scheduled runner is non-interactive, so a confirmation prompt there is an error and
